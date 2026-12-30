@@ -94,12 +94,11 @@ def performance(db: Session, date_from: Optional[datetime] = None, date_to: Opti
     q = (select(Prediction)
          .join(Prediction.match)
          .options(
-             contains_eager(Prediction.match)
-             .load_only(Match.id, Match.kickoff, Match.competition_id)
-             .joinedload(Match.competition)
-             .load_only(Competition.id, Competition.name, Competition.country),
-             lazyload(Match.home_team),
-             lazyload(Match.away_team),
+             contains_eager(Prediction.match).options(
+                 joinedload(Match.competition).load_only(Competition.id, Competition.name, Competition.country),
+                 lazyload(Match.home_team),
+                 lazyload(Match.away_team),
+             ).load_only(Match.id, Match.kickoff, Match.competition_id),
              load_only(Prediction.match_id, Prediction.result, Prediction.odds, Prediction.probability,
                        Prediction.market_key, Prediction.tier, Prediction.confidence_level),
          ))
