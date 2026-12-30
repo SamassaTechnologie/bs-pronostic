@@ -6,11 +6,11 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, contains_eager, lazyload
 
 from ..engine.calibration import brier_score, log_loss, reliability_table
 from ..engine.markets import MARKET_BY_KEY, FAMILY_LABELS, evaluate_market
-from ..models import Match, Prediction, utcnow
+from ..models import Competition, Match, Prediction, utcnow
 from .analysis import match_summary, match_to_data
 
 UTC = timezone.utc
@@ -91,7 +91,16 @@ def _group_stats(rows: list[Prediction]) -> dict:
 def performance(db: Session, date_from: Optional[datetime] = None, date_to: Optional[datetime] = None,
                 competition_id: Optional[int] = None, featured: bool = False, value: bool = False,
                 combo: bool = False, banker: bool = False) -> dict:
-    q = select(Prediction).join(Match, Prediction.match_id == Match.id)
+    q = (select(Prediction)
+         .join(Prediction.match)
+         .options(
+             contains_eager(Prediction.match)
+             .load_only(Match.id, Match.kickoff, Match.competition_id)
+             .joinedload(Match.competition)
+             .load_only(Competition.id, Competition.name, Competition.country),
+             lazyload(Match.home_team),
+             lazyload(Match.away_team),
+         ))
     if banker:
         q = q.where(Prediction.banker.is_(True))
     if combo:
@@ -106,6 +115,10 @@ def performance(db: Session, date_from: Optional[datetime] = None, date_to: Opti
         q = q.where(Match.kickoff < date_to)
     if competition_id:
         q = q.where(Match.competition_id == competition_id)
+    q = q.options(
+        # Prediction history output uses only these fields; avoid transferring explanations and other unused columns.
+        # The match and competition projections above likewise omit team and match-detail payloads.
+    )
     rows = db.scalars(q.order_by(Match.kickoff)).unique().all()
     settled = [r for r in rows if r.result in ("won", "lost")]
     overall = _group_stats(rows)
