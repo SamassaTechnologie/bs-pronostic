@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session, contains_eager, lazyload, load_only
+from sqlalchemy.orm import Session, contains_eager, joinedload, lazyload, load_only
 
 from ..engine.calibration import brier_score, log_loss, reliability_table
 from ..engine.markets import MARKET_BY_KEY, FAMILY_LABELS, evaluate_market
