@@ -135,10 +135,11 @@ def _upcoming_prediction_analyses(db: Session, start: datetime, end: datetime) -
     stmt = (select(Analysis)
             .join(Analysis.match)
             .options(
-                contains_eager(Analysis.match).load_only(Match.id, Match.kickoff, Match.competition_id),
-                lazyload(Match.competition),
-                lazyload(Match.home_team),
-                lazyload(Match.away_team),
+                contains_eager(Analysis.match).options(
+                    lazyload(Match.competition),
+                    lazyload(Match.home_team),
+                    lazyload(Match.away_team),
+                ).load_only(Match.id, Match.kickoff, Match.competition_id),
             )
             .where(Match.kickoff >= start, Match.kickoff < end)
             .order_by(Match.kickoff))
