@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, text
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, contains_eager, lazyload
 
 from ..ai.providers import provider_info as ai_provider_info
 from ..services.ai_settings import public_flags as ai_public_flags
@@ -65,18 +65,24 @@ def pick_card(payload: dict, mk: dict) -> dict:
 
 
 def _featured_keys(db: Session, since: datetime) -> set:
-    return {(p.match_id, p.market_key) for p in db.scalars(select(Prediction).join(
-        Match, Prediction.match_id == Match.id).where(Prediction.featured.is_(True), Match.kickoff >= since)).unique()}
+    rows = db.execute(select(Prediction.match_id, Prediction.market_key).join(
+        Match, Prediction.match_id == Match.id).where(
+        Prediction.featured.is_(True), Match.kickoff >= since))
+    return {(match_id, market_key) for match_id, market_key in rows}
 
 
 def _value_keys(db: Session, since: datetime) -> set:
-    return {(p.match_id, p.market_key) for p in db.scalars(select(Prediction).join(
-        Match, Prediction.match_id == Match.id).where(Prediction.value_pick.is_(True), Match.kickoff >= since)).unique()}
+    rows = db.execute(select(Prediction.match_id, Prediction.market_key).join(
+        Match, Prediction.match_id == Match.id).where(
+        Prediction.value_pick.is_(True), Match.kickoff >= since))
+    return {(match_id, market_key) for match_id, market_key in rows}
 
 
 def _combo_keys(db: Session, since: datetime) -> set:
-    return {(p.match_id, p.market_key) for p in db.scalars(select(Prediction).join(
-        Match, Prediction.match_id == Match.id).where(Prediction.combo_pick.is_(True), Match.kickoff >= since)).unique()}
+    rows = db.execute(select(Prediction.match_id, Prediction.market_key).join(
+        Match, Prediction.match_id == Match.id).where(
+        Prediction.combo_pick.is_(True), Match.kickoff >= since))
+    return {(match_id, market_key) for match_id, market_key in rows}
 
 
 def _combo_card(payload: dict, mk: dict) -> dict:
@@ -122,6 +128,22 @@ def _target_legs(analyses: list, s: dict, now: datetime, competition_ids: Option
 def _upcoming_analyses(db: Session, start: datetime, end: datetime) -> list[Analysis]:
     return db.scalars(select(Analysis).join(Match, Analysis.match_id == Match.id).where(
         Match.kickoff >= start, Match.kickoff < end).order_by(Match.kickoff)).unique().all()
+
+
+def _upcoming_prediction_analyses(db: Session, start: datetime, end: datetime) -> list[Analysis]:
+    """Load only the match columns needed by /predictions; the full card data lives in Analysis.payload."""
+    stmt = (select(Analysis)
+            .join(Analysis.match)
+            .options(
+                contains_eager(Analysis.match).options(
+                    lazyload(Match.competition),
+                    lazyload(Match.home_team),
+                    lazyload(Match.away_team),
+                ).load_only(Match.id, Match.kickoff, Match.competition_id),
+            )
+            .where(Match.kickoff >= start, Match.kickoff < end)
+            .order_by(Match.kickoff))
+    return db.scalars(stmt).unique().all()
 
 
 # ---------------------------------------------------------------------------
@@ -325,7 +347,7 @@ def predictions(date_from: Optional[date] = None, date_to: Optional[date] = None
     start = _day_range(date_from, zone)[0] if date_from else now
     end = _day_range(date_to, zone)[1] if date_to else now + timedelta(days=int(s["days_ahead"]))
     start = max(start, now - timedelta(hours=3))
-    analyses = _upcoming_analyses(db, start, end)
+    analyses = _upcoming_prediction_analyses(db, start, end)
     tiers = set(tier.upper().split(",")) if tier else None
     vk = _value_keys(db, now - timedelta(hours=3))
     cards = []
